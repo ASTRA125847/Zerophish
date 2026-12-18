@@ -12,6 +12,7 @@ import time
 
 from flask import (Flask, Response, abort, jsonify, redirect, render_template,
                    request, session, url_for)
+from jinja2 import ChoiceLoader, FileSystemLoader
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from core import db, fetcher, net, tunnel
@@ -33,6 +34,10 @@ def save_cfg():
 
 
 app = Flask(__name__, template_folder="templates", static_folder="static")
+app.jinja_env.loader = ChoiceLoader([
+    FileSystemLoader(os.path.join(ROOT, "templates")),
+    FileSystemLoader(os.path.join(ROOT, "admin")),
+])
 app.secret_key = cfg.get("secret_key") or secrets.token_hex(32)
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
@@ -474,6 +479,11 @@ def main():
     elif args.lan:
         cfg["bind_mode"] = "lan"
     save_cfg()
+
+    for f in ("templates/index.html", "templates/fallback.html",
+              "admin/login.html", "admin/dashboard.html"):
+        if not os.path.exists(os.path.join(ROOT, f)):
+            sys.exit(f"[!] missing template: {f}")
 
     db.init()
 
