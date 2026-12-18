@@ -32,7 +32,6 @@ def resolve_bind(mode, custom=""):
 
 
 def reachable_urls(port):
-    """Every address this instance can be opened from right now."""
     out = [f"http://127.0.0.1:{port}", f"http://localhost:{port}"]
     ip = lan_ip()
     if ip != "127.0.0.1":

@@ -98,7 +98,8 @@ def site_by_id(sid):
 
 def add_site(slug, name, url, category="custom", color="#2563eb", domain=""):
     conn().execute(
-        "INSERT INTO sites (slug,name,url,category,color,domain,enabled,created_at) VALUES (?,?,?,?,?,?,1,?)",
+        "INSERT INTO sites (slug,name,url,category,color,domain,enabled,created_at)"
+        " VALUES (?,?,?,?,?,?,1,?)",
         (slug, name, url, category, color, domain, int(time.time())),
     )
     conn().commit()
@@ -120,7 +121,8 @@ def toggle_site(sid):
 
 def mark_snapshot(sid, final_url):
     c = conn()
-    c.execute("UPDATE sites SET snapshot_at=?, final_url=? WHERE id=?", (int(time.time()), final_url, sid))
+    c.execute("UPDATE sites SET snapshot_at=?, final_url=? WHERE id=?",
+              (int(time.time()), final_url, sid))
     c.commit()
 
 
@@ -131,16 +133,13 @@ def bump_views(sid):
 
 
 # ---------- visits ----------
-def touch_visit(sid, ip, ua, referer, page):
-    c = conn()
+def touch_visit(sid, site_id, ip, ua, referer, page):
     now = int(time.time())
-    row = c.execute(
-        "SELECT id FROM visits WHERE sid=? AND site_id=? ORDER BY id DESC LIMIT 1", (sid, sid and page and 0 or 0)
-    ).fetchone()
+    c = conn()
     c.execute(
         "INSERT INTO visits (sid,site_id,ip,ua,referer,page,status,started,last_seen)"
-        " VALUES (?,?,?,?,?,?, 'active', ?, ?)",
-        (sid, sid, ip, ua, referer, page, now, now),
+        " VALUES (?,?,?,?,?,?,'active',?,?)",
+        (sid, site_id, ip, ua, referer, page, now, now),
     )
     c.commit()
 
@@ -157,7 +156,8 @@ def active_visits(window):
 def active_counts(window):
     cutoff = int(time.time()) - window
     rows = conn().execute(
-        "SELECT site_id, COUNT(*) n FROM visits WHERE last_seen > ? GROUP BY site_id", (cutoff,)
+        "SELECT site_id, COUNT(*) n FROM visits WHERE last_seen > ? GROUP BY site_id",
+        (cutoff,),
     ).fetchall()
     return {r["site_id"]: r["n"] for r in rows}
 
@@ -190,7 +190,7 @@ def recent_dupe(site_id, username, password, seconds=6):
 
 
 def creds(limit=200, site_id=None, q=None):
-    sql = ("SELECT c.*, s.name, s.slug FROM creds c JOIN sites s ON s.id=c.site_id")
+    sql = "SELECT c.*, s.name, s.slug FROM creds c JOIN sites s ON s.id=c.site_id"
     args, where = [], []
     if site_id:
         where.append("c.site_id=?")

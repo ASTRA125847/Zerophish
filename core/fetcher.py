@@ -46,12 +46,15 @@ def build_snapshot(slug, url):
         if h.startswith("content-security-policy"):
             m.decompose()
 
-    # SRI hashes break on cross-origin loads under our host
+    # drop stale <base>, SRI breaks on cross-origin loads under our host
     for tag in soup.find_all(True):
+        if tag.name == "base":
+            tag.decompose()
+            continue
         if tag.has_attr("integrity"):
             del tag["integrity"]
 
-    # base tag => every relative asset resolves against the real site
+    # our own base => every relative asset resolves against the real site
     base_href = r.url
     if not base_href.endswith("/"):
         base_href = base_href.rsplit("/", 1)[0] + "/"

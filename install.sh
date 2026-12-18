@@ -23,10 +23,13 @@ else
 fi
 
 cd "$(dirname "$0")"
-$PIP install --upgrade pip
-$PIP install -r requirements.txt
+
+$PIP install --upgrade pip || true
+$PIP install -r requirements.txt || $PIP install --break-system-packages -r requirements.txt
 
 mkdir -p snapshots logs bin
+chmod +x run.sh
+
 [ -f config.json ] || python3 - <<'PY'
 import json, secrets, os
 cfg = {
@@ -51,8 +54,6 @@ os.chmod("config.json", 0o600)
 print("[+] config.json created")
 PY
 
-chmod +x run.sh
-
 echo "[*] pre-fetching tunnel binaries (cloudflared, ngrok)"
 python3 - <<'PY'
 from core import tunnel
@@ -71,4 +72,4 @@ echo " admin user : $(python3 -c "import json;print(json.load(open('config.json'
 echo " admin pass : $(python3 -c "import json;print(json.load(open('config.json'))['admin_pass'])")"
 echo " panel      : http://127.0.0.1:8080/admin"
 echo "=============================================="
-echo " start with: ./run.sh   (--localhost / --lan / --port N / --tunnel KIND)"
+echo " start: ./run.sh   [--localhost | --lan | --host IP | --port N | --tunnel KIND]"

@@ -26,6 +26,12 @@ cfg.setdefault("bind_custom", "127.0.0.1")
 cfg.setdefault("ngrok_authtoken", "")
 cfg.setdefault("tunnel_autostart", False)
 
+
+def save_cfg():
+    with open(CONFIG_PATH, "w") as fh:
+        json.dump(cfg, fh, indent=2)
+
+
 app = Flask(__name__, template_folder="templates", static_folder="static")
 app.secret_key = cfg.get("secret_key") or secrets.token_hex(32)
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
@@ -33,11 +39,6 @@ app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 BOOT_TS = int(time.time())
 TUNNEL = tunnel.TunnelManager()
 TUNNEL.on_url = lambda u: (cfg.__setitem__("public_url", u), save_cfg())
-
-
-def save_cfg():
-    with open(CONFIG_PATH, "w") as fh:
-        json.dump(cfg, fh, indent=2)
 
 
 def port():
@@ -63,6 +64,22 @@ def redirect_target(site):
     return site["url"]
 
 
+def brand(site):
+    """Normalised (bg, ink, accent) so any stored colour stays readable."""
+    raw = (site["color"] or "").strip()
+    m = re.fullmatch(r"#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})", raw)
+    if m:
+        h = m.group(1)
+        if len(h) == 3:
+            h = "".join(ch * 2 for ch in h)
+    else:
+        h = "2563eb"
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    lum = 0.299 * r + 0.587 * g + 0.114 * b
+    bg = "#" + h
+    return bg, ("#0b0f16" if lum > 150 else "#ffffff"), (bg if lum > 70 else "#93c5fd")
+
+
 # ----------------------------------------------------------------- auth
 def admin_required(fn):
     from functools import wraps
@@ -73,6 +90,14 @@ def admin_required(fn):
             return redirect(url_for("admin_login"))
         return fn(*a, **kw)
     return wrapper
+
+
+@app.after_request
+def no_store(resp):
+    if request.path.startswith("/admin"):
+        resp.headers["Cache-Control"] = "no-store"
+        resp.headers["X-Robots-Tag"] = "noindex"
+    return resp
 
 
 @app.route("/admin/login", methods=["GET", "POST"])
@@ -115,7 +140,8 @@ def clone(slug, sub=""):
         abort(404)
 
     sid = request.cookies.get("pg_sid") or secrets.token_hex(8)
-    db.touch_visit(site["id"], sid, request.headers.get("User-Agent", ""),
+    db.touch_visit(sid, site["id"], client_ip(),
+                   request.headers.get("User-Agent", ""),
                    request.headers.get("Referer", ""), request.path)
     db.bump_views(site["id"])
 
@@ -124,8 +150,10 @@ def clone(slug, sub=""):
             fetcher.build_snapshot(slug, site["url"])
             db.mark_snapshot(site["id"], site["url"])
         except Exception:
+            b, i, a = brand(site)
             resp = Response(render_template("fallback.html", site=site,
-                                            target=redirect_target(site)), mimetype="text/html")
+                                            target=redirect_target(site),
+                                            bg=b, ink=i, accent=a), mimetype="text/html")
             resp.set_cookie("pg_sid", sid, max_age=86400)
             return resp
 
@@ -172,7 +200,9 @@ def capture(slug):
     target = redirect_target(site)
     if target:
         return redirect(target)
-    return render_template("fallback.html", site=site, target="", done=True)
+    b, i, a = brand(site)
+    return render_template("fallback.html", site=site, target="", done=True,
+                           bg=b, ink=i, accent=a)
 
 
 # ----------------------------------------------------------------- admin
@@ -180,6 +210,26 @@ def capture(slug):
 @admin_required
 def admin():
     return render_template("dashboard.html", cfg=cfg)
+
+
+def hosting_state():
+    p = port()
+    return {
+        "bind_mode": cfg.get("bind_mode", "lan"),
+        "bind_custom": cfg.get("bind_custom", ""),
+        "bind_host": bind_host(),
+        "port": p,
+        "uptime": int(time.time()) - BOOT_TS,
+        "lan_url": f"http://{net.lan_ip()}:{p}",
+        "local_url": f"http://127.0.0.1:{p}",
+        "tunnel": TUNNEL.status(),
+        "ngrok_token_set": bool(cfg.get("ngrok_authtoken")),
+        "autostart": bool(cfg.get("tunnel_autostart")),
+        "binaries": {
+            "cloudflared": bool(tunnel.find_binary("cloudflared")),
+            "ngrok": bool(tunnel.find_binary("ngrok")),
+        },
+    }
 
 
 @app.route("/admin/api/live")
@@ -207,27 +257,6 @@ def api_live():
         "active_window": window,
         "hosting": hosting_state(),
     })
-
-
-def hosting_state():
-    p = port()
-    lan = net.lan_ip()
-    return {
-        "bind_mode": cfg.get("bind_mode", "lan"),
-        "bind_custom": cfg.get("bind_custom", ""),
-        "bind_host": bind_host(),
-        "port": p,
-        "uptime": int(time.time()) - BOOT_TS,
-        "lan_url": f"http://{lan}:{p}",
-        "local_url": f"http://127.0.0.1:{p}",
-        "tunnel": TUNNEL.status(),
-        "ngrok_token_set": bool(cfg.get("ngrok_authtoken")),
-        "autostart": bool(cfg.get("tunnel_autostart")),
-        "binaries": {
-            "cloudflared": bool(tunnel.find_binary("cloudflared")),
-            "ngrok": bool(tunnel.find_binary("ngrok")),
-        },
-    }
 
 
 @app.route("/admin/api/status")
@@ -325,7 +354,10 @@ def api_host():
         return jsonify(ok=False, error="bad mode"), 400
     if mode == "custom" and not data.get("custom"):
         return jsonify(ok=False, error="custom host required"), 400
-    new_port = int(data.get("port") or port())
+    try:
+        new_port = int(data.get("port") or port())
+    except (TypeError, ValueError):
+        return jsonify(ok=False, error="bad port"), 400
     if not (1 <= new_port <= 65535):
         return jsonify(ok=False, error="port out of range"), 400
 
@@ -333,7 +365,6 @@ def api_host():
     cfg["bind_custom"] = data.get("custom", cfg.get("bind_custom", ""))
     cfg["port"] = new_port
     save_cfg()
-
     threading.Timer(1.0, restart_self).start()
     return jsonify(ok=True, restarting=True)
 
@@ -373,15 +404,9 @@ def api_tunnel():
 
     cfg["tunnel"] = kind
     save_cfg()
-
-    def worker():
-        try:
-            TUNNEL.start(kind, port(), cfg.get("ngrok_authtoken", ""))
-        except Exception as e:
-            TUNNEL.error = str(e)
-            TUNNEL.state = "error"
-
-    threading.Thread(target=worker, daemon=True).start()
+    threading.Thread(target=lambda: TUNNEL.start(kind, port(),
+                                                cfg.get("ngrok_authtoken", "")),
+                     daemon=True).start()
 
     for _ in range(90):
         st = TUNNEL.status()
@@ -443,8 +468,7 @@ def main():
     if args.port:
         cfg["port"] = args.port
     if args.host:
-        cfg["bind_mode"] = "custom"
-        cfg["bind_custom"] = args.host
+        cfg["bind_mode"], cfg["bind_custom"] = "custom", args.host
     elif args.localhost:
         cfg["bind_mode"] = "localhost"
     elif args.lan:
@@ -481,10 +505,10 @@ def main():
     threading.Thread(target=autosync_loop, daemon=True).start()
 
     h, p = bind_host(), port()
-    print(f"[*] bind      {h}:{p}")
+    print(f"[*] bind       {h}:{p}")
     for u in net.reachable_urls(p):
-        print(f"[*] reachable {u}")
-    print(f"[*] panel     http://127.0.0.1:{p}/admin")
+        print(f"[*] reachable  {u}")
+    print(f"[*] panel      http://127.0.0.1:{p}/admin")
 
     try:
         app.run(host=h, port=p, threaded=True)

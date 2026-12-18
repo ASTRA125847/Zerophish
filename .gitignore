@@ -1,0 +1,10 @@
+config.json
+phishgui.db
+phishgui.db-wal
+phishgui.db-shm
+snapshots/
+bin/
+logs/
+__pycache__/
+*.pyc
+.venv/

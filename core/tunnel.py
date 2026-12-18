@@ -22,7 +22,10 @@ NG_ZIP = {
     "armv7l": "https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-arm.zip",
 }
 
-URL_RE = re.compile(r"https://[a-z0-9][a-z0-9.-]*\.(?:trycloudflare\.com|lhr\.life|localhost\.run|serveo\.net|ngrok-free\.app|ngrok\.io|ngrok\.app)")
+URL_RE = re.compile(
+    r"https://[a-z0-9][a-z0-9.-]*\."
+    r"(?:trycloudflare\.com|lhr\.life|localhost\.run|serveo\.net|ngrok-free\.app|ngrok\.io|ngrok\.app)"
+)
 
 BACKOFF = [3, 6, 12, 20, 30]
 MAX_RESTARTS = 25
@@ -41,7 +44,8 @@ def arch():
 
 def _curl(url, dest):
     if shutil.which("curl"):
-        if subprocess.call(["curl", "-fsSL", "--retry", "2", "--max-time", "180", "-o", dest, url]) != 0:
+        if subprocess.call(["curl", "-fsSL", "--retry", "2", "--max-time", "180",
+                            "-o", dest, url]) != 0:
             raise RuntimeError("curl download failed")
         return
     urllib.request.urlretrieve(url, dest)
@@ -81,8 +85,7 @@ def ensure_binary(kind):
         asset = CF_ASSET.get(a)
         if not asset:
             raise RuntimeError("no cloudflared build for this arch")
-        dest = os.path.join(BIN_DIR, "cloudflared")
-        tmp = dest + ".part"
+        dest, tmp = os.path.join(BIN_DIR, "cloudflared"), os.path.join(BIN_DIR, "cloudflared.part")
         _curl(CF_RELEASE + asset, tmp)
         os.replace(tmp, dest)
         os.chmod(dest, 0o755)
@@ -90,11 +93,11 @@ def ensure_binary(kind):
         return dest
 
     if kind == "ngrok":
-        zip_url = NG_ZIP.get(a)
-        if not zip_url:
+        url = NG_ZIP.get(a)
+        if not url:
             raise RuntimeError("no ngrok build for this arch")
         zpath = os.path.join(BIN_DIR, "ngrok.zip")
-        _curl(zip_url, zpath)
+        _curl(url, zpath)
         if shutil.which("unzip"):
             subprocess.check_call(["unzip", "-oq", zpath, "-d", BIN_DIR])
         else:
@@ -127,7 +130,6 @@ class TunnelManager:
         self._stop = threading.Event()
         self._lock = threading.Lock()
 
-    # ---------- public ----------
     def start(self, kind, port, token=""):
         self.stop()
         self._stop.clear()
@@ -163,10 +165,10 @@ class TunnelManager:
             "url": self.url,
             "error": self.error,
             "restarts": self.restarts,
-            "uptime": int(time.time()) - self.started_at if self.started_at and self.state in ("running", "starting") else 0,
+            "uptime": (int(time.time()) - self.started_at
+                       if self.started_at and self.state in ("running", "starting") else 0),
         }
 
-    # ---------- internals ----------
     def _loop(self, port, token):
         attempt = 0
         while not self._stop.is_set():
@@ -199,26 +201,24 @@ class TunnelManager:
 
         if self.kind == "cloudflared":
             cmd = [exe, "tunnel", "--url", local, "--no-autoupdate", "--loglevel", "info"]
-
         elif self.kind == "ngrok":
             if not token:
-                raise RuntimeError("ngrok needs an authtoken (dashboard.ngrok.com/get-started/your-authtoken)")
-            cmd = [exe, "http", str(port), "--log", "stdout", "--log-format", "logfmt", "--authtoken", token]
-
+                raise RuntimeError("ngrok needs an authtoken "
+                                   "(dashboard.ngrok.com/get-started/your-authtoken)")
+            cmd = [exe, "http", str(port), "--log", "stdout", "--log-format", "logfmt",
+                   "--authtoken", token]
         elif self.kind == "localhost.run":
             cmd = ["ssh", "-o", "StrictHostKeyChecking=no", "-o", "ServerAliveInterval=20",
-                   "-o", "ExitOnForwardFailure=yes", "-R", f"80:127.0.0.1:{port}", "nokey@localhost.run"]
-
+                   "-o", "ExitOnForwardFailure=yes", "-R", f"80:127.0.0.1:{port}",
+                   "nokey@localhost.run"]
         elif self.kind == "serveo":
             cmd = ["ssh", "-o", "StrictHostKeyChecking=no", "-o", "ExitOnForwardFailure=yes",
                    "-R", f"80:127.0.0.1:{port}", "serveo.net"]
-
         else:
             raise RuntimeError("unknown tunnel kind")
 
-        if self.kind.startswith("local") or self.kind == "serveo":
-            if not shutil.which("ssh"):
-                raise RuntimeError("openssh not installed (pkg install openssh)")
+        if self.kind in ("localhost.run", "serveo") and not shutil.which("ssh"):
+            raise RuntimeError("openssh not installed (pkg install openssh)")
 
         with self._lock:
             self.proc = subprocess.Popen(
@@ -230,7 +230,6 @@ class TunnelManager:
         proc = self.proc
         if not proc:
             return
-        # ngrok exposes the URL over its local API, stdout is unreliable
         api_done = threading.Event()
         if self.kind == "ngrok":
             threading.Thread(target=self._poll_ngrok_api, args=(api_done,), daemon=True).start()
